@@ -24,6 +24,10 @@ module RedmineOpenidConnect
       auth_header = request.headers['Authorization'].to_s
       if auth_header.start_with?('Bearer ')
         token = auth_header.split(' ').last
+        # SPR-4696: a personal API token of redmine_extended_api is checked by that plugin and
+        # never sent to Keycloak. It signs in API requests only, not the HTML pages.
+        return find_user_by_api_token(token) if sprintly_api_token?(token)
+
         user = find_user_by_oidc_token(token)
 
         if user
@@ -47,6 +51,22 @@ module RedmineOpenidConnect
     end
 
     private
+
+    # By its prefix alone, so such a token never leaves the tenant even without the plugin that
+    # checks it.
+    SPRINTLY_API_TOKEN_PREFIX = 'sprt_pat_'
+
+    def sprintly_api_token?(token)
+      token.start_with?(SPRINTLY_API_TOKEN_PREFIX)
+    end
+
+    def find_user_by_api_token(token)
+      return nil unless defined?(RedmineExtendedApi::Sprintly::ApiTokens) && api_request? && accept_api_auth?
+
+      user = RedmineExtendedApi::Sprintly::ApiTokens.authenticate(token, ip: request.remote_ip)
+      User.current = user if user
+      user
+    end
 
     def find_user_by_oidc_token(token)
       settings = Setting.plugin_redmine_openid_connect
